@@ -1,0 +1,60 @@
+{
+  "name": "riffbook",
+  "productName": "Riffbook",
+  "version": "1.0.0",
+  "description": "Learn electric guitar and music with a 3D guitar that listens to you. Free, offline.",
+  "author": "nipanko (Tried Indie)",
+  "license": "MIT",
+  "homepage": "https://github.com/nipanko/Riffbook",
+  "repository": "github:nipanko/Riffbook",
+  "type": "module",
+  "main": "desktop/main.mjs",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node --test \"test/*.test.mjs\"",
+    "app": "npm run build && electron .",
+    "installer": "npm run build && electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "@coderline/alphatab": "^1.9.0",
+    "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.1",
+    "@fontsource/bowlby-one": "^5.3.1",
+    "@spotify/basic-pitch": "^1.0.1",
+    "@tonejs/midi": "^2.0.28",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
+  },
+  "build": {
+    "appId": "com.triedindie.riffbook",
+    "productName": "Riffbook",
+    "copyright": "Copyright © 2026 nipanko (Tried Indie)",
+    "electronLanguages": [
+      "en-US"
+    ],
+    "files": [
+      "dist/Riffbook.html",
+      "desktop/main.mjs",
+      "package.json"
+    ],
+    "extraResources": [
+      "LICENSE",
+      "THIRD-PARTY.txt"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "artifactName": "Riffbook-Setup-${version}.${ext}",
+      "oneClick": true
+    }
+  }
+}

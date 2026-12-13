@@ -1,0 +1,5 @@
+// Screenshot helper: node tools/shot.mjs out.png WIDTHxHEIGHT "js to run in the page" [wait ms]
+import { chromium } from 'playwright-core'; import { pathToFileURL } from 'node:url';
+const [out, size, js, wait = 900] = process.argv.slice(2), [w, h] = size.split('x').map(Number);
+const b = await chromium.launch({ channel: 'msedge', args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] }), p = await b.newPage({ viewport: { width: w, height: h } }); p.on('pageerror', e => console.log('PAGE ERROR', e.stack?.slice(0, 600))); p.on('console', m => ['error', 'warning'].includes(m.type()) && console.log(m.type(), m.text().slice(0, 300)));
+await p.goto(pathToFileURL('dist/Riffbook.html').href); await p.waitForTimeout(400); const r = await p.evaluate(js).catch(e => 'EVAL ' + e.message); if (r !== undefined) console.log(JSON.stringify(r).slice(0, 3000)); await p.waitForTimeout(+wait); await p.screenshot({ path: out }); await b.close();

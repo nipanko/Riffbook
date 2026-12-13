@@ -1,0 +1,40 @@
+// Checks lesson and song data for structure and for musical truth.
+import { parseRiff } from './score.js'; import { parseChord, chordNotes, scaleNotes, SCALES, CHORDS, pc } from './theory.js'; import { parseProg, STYLES } from './jam.js';
+const PARTS = 'headstock tuners nut neck fretboard frets dots strings body pickguard neckPickup middlePickup bridgePickup bridge arm volume tone1 tone2 switch jack strap neckPlate tremCover'.split(' ');
+const CAMS = 'full neck nut middle high headstock body pickups bridge controls player back'.split(' '), TOOLS = 'tuner metronome amp chords scales ear make simulator'.split(' '), TONES = 'clean crunch lead metal blues funk'.split(' ');
+export function checkBook(chapters) {
+  const bad = [], ids = new Set(); let at = ''; const no = (c, m) => { if (c) bad.push(at + ': ' + m); }, tryit = (f, w) => { try { return f(); } catch (e) { bad.push(`${at}: ${w || ''}${e.message}`); } };
+  const keys = (o, ok, w) => { for (const k of Object.keys(o)) no(!ok.includes(k), `${w} has unknown key "${k}"`); };
+  for (const ch of chapters) {
+    at = ch.id; no(!ch.title || !ch.blurb || !ch.lessons?.length, 'chapter needs title, blurb, lessons');
+    for (const l of ch.lessons || []) {
+      at = l.id; no(ids.has(l.id), 'duplicate id'); ids.add(l.id); no(!l.id?.startsWith(ch.id + '-'), 'lesson id must start with ' + ch.id + '-'); no(!l.title || !l.goal || !(l.mins > 0), 'needs title, goal, mins'); no(!(l.pages?.length >= 4 && l.pages.length <= 8), `needs 4 to 8 pages, has ${l.pages?.length}`); no((l.pages || []).filter(p => p.do).length < 2, 'needs at least 2 activities');
+      (l.pages || []).forEach((p, i) => {
+        at = `${l.id} page ${i + 1}`; keys(p, ['h', 't', 'tip', 'cam', 'look', 'board', 'do'], 'page'); no(!p.h || !p.t, 'needs h and t'); const words = (p.t || '').replace(/\[\[[^\]]*\]\]/g, 'x').split(/\s+/).length; no(words > 75, `text is ${words} words, keep it under 65`); no(/\u2014|\u2013/.test(p.t + p.h + (p.tip || '')), 'no long dashes');
+        for (const m of (p.t || '').matchAll(/\[\[([^\]]+)\]\]/g)) tryit(() => { const x = m[1]; if (/^\d:\d+$/.test(x)) { parseRiff('q ' + x); } else chordNotes(x); }, '[[ ]] ');
+        if (p.cam) no(!(CAMS.includes(p.cam) || (Array.isArray(p.cam) && p.cam[0] >= 0 && p.cam[1] > p.cam[0] && p.cam[1] <= 22)), 'bad cam ' + p.cam);
+        if (p.look) { keys(p.look, ['glow', 'labels', 'notes', 'chord', 'scale'], 'look'); for (const g of p.look.glow || []) no(!PARTS.includes(g), 'no part ' + g); for (const x of p.look.labels || []) no(!PARTS.includes(x.part) || !x.text, 'bad label ' + JSON.stringify(x)); for (const n of p.look.notes || []) no(!(n.s >= 1 && n.s <= 6 && n.f >= 0 && n.f <= 22), 'bad note ' + JSON.stringify(n)); if (p.look.chord) tryit(() => chordNotes(p.look.chord)); if (p.look.scale) scale(p.look.scale); }
+        if (p.board) board(p.board); if (p.do) act(p.do);
+      });
+    }
+  }
+  function scale(s) { no(!SCALES[s.type], 'unknown scale ' + s.type); tryit(() => { if (!scaleNotes(s.root, s.type, s.from ?? 0, s.to ?? 22).length) throw Error('empty scale'); }); }
+  function board(b) { no(!['piano', 'staff', 'wave', 'circle', 'rhythm', 'stack'].includes(b.k), 'unknown board ' + b.k); if (b.k === 'staff') for (const n of b.notes) no(!/^[A-G][#b]?[1-7]$/.test(n), 'bad staff note ' + n); if (b.k === 'piano') for (const n of b.notes || []) no(!(n >= 36 && n <= 96), 'piano note out of range ' + n); if (b.k === 'stack') { no(!(b.q in CHORDS), 'bad chord type ' + b.q); tryit(() => pc(b.root)); } if (b.k === 'rhythm') rhythm(b.pattern, b.sig); if (b.k === 'wave') no(!(b.a > 20), 'wave needs a'); }
+  function rhythm(p, sig) { tryit(() => parseRiff(p.split(/\s+/).map(x => /^[whqes]\.?$|^[qes]t$/.test(x) ? `${x} 1:0` : x === 'r' || x === '|' || x === '-' ? x : (() => { throw Error(`bad rhythm token "${x}" (each length token is one hit, r = rest of the last length)`); })()).join(' '), sig?.[0] || 4)); }
+  function act(d) {
+    const K = { play: 'riff bpm back tone switch sig', chord: 'chord', changes: 'chords bpm beats', strum: 'chord pattern bpm tone', quiz: 'q a c why', find: 'q note strings max', tap: 'pattern bpm sig', ear: 'mode set n', jam: 'style chords scale bpm tone switch', tool: 'tool', check: 'items' }[d.k]; if (!K) return no(true, 'unknown activity ' + d.k); keys(d, ['k', ...K.split(' ')], d.k);
+    const bk = b => { no(!STYLES[b.style], 'unknown style ' + b.style); tryit(() => parseProg(b.chords)); if (STYLES[b.style]) no(STYLES[b.style].three && (d.sig?.[0] || 3) !== 3, 'waltz is 3/4'); };
+    if (d.k === 'play') { const r = tryit(() => parseRiff(d.riff, d.sig?.[0] || 4)); no(!(d.bpm >= 40 && d.bpm <= 200), 'bpm'); if (r) { no(!r.notes.length, 'empty riff'); const b = d.sig?.[0] || 4; no(Math.abs(r.length / b - Math.round(r.length / b)) > 0.01, `riff is ${r.length} beats, not whole bars`); reach(r.notes); } if (d.back) bk(d.back); } if (d.tone) no(!TONES.includes(d.tone), 'bad tone'); if (d.switch) no(!(d.switch >= 1 && d.switch <= 5), 'switch is 1 to 5');
+    if (d.k === 'chord') tryit(() => chordNotes(d.chord)); if (d.k === 'changes') { no(!(d.chords?.length >= 2), 'needs 2+ chords'); d.chords?.forEach(c => tryit(() => chordNotes(c))); } if (d.k === 'strum') { tryit(() => chordNotes(d.chord)); no(!/^[DUX-]{8}([DUX-]{8})?$/.test(d.pattern), 'pattern must be 8 or 16 of D U X -'); }
+    if (d.k === 'quiz') { no(!(d.a?.length >= 2 && d.c >= 0 && d.c < d.a.length && d.q && d.why), 'quiz needs q, a, c, why'); no(new Set(d.a).size !== d.a?.length, 'duplicate answers'); } if (d.k === 'find') { tryit(() => pc(d.note)); no(!d.strings?.length, 'find needs strings'); } if (d.k === 'tap') rhythm(d.pattern, d.sig); if (d.k === 'ear') { no(!['interval', 'chord', 'scale', 'updown'].includes(d.mode), 'bad ear mode'); for (const x of d.set || []) no(d.mode === 'interval' ? !(x >= 0 && x <= 12) : d.mode === 'chord' ? !(x in CHORDS) : d.mode === 'scale' ? !SCALES[x] : false, 'bad ear item ' + x); no(d.mode !== 'updown' && !(d.set?.length >= 2), 'ear needs 2+ choices'); }
+    if (d.k === 'jam') { bk(d); if (d.scale) scale(d.scale); } if (d.k === 'tool') no(!TOOLS.includes(d.tool), 'no tool ' + d.tool); if (d.k === 'check') no(!(d.items?.length >= 2), 'check needs 2+ items');
+  }
+  function reach(notes) { const by = {}; for (const n of notes) (by[n.t.toFixed(3)] ||= []).push(n); for (const g of Object.values(by)) { const f = g.filter(n => n.f).map(n => n.f); no(f.length && Math.max(...f) - Math.min(...f) > 4, `stretch of ${Math.max(...f) - Math.min(...f)} frets at once`); no(new Set(g.map(n => n.s)).size !== g.length, 'two notes on one string at once'); } }
+  return bad;
+}
+export function checkSongs(songs) {
+  const bad = [], ids = new Set(); for (const s of songs) { const no = (c, m) => c && bad.push(`${s.id}: ${m}`); no(ids.has(s.id), 'duplicate'); ids.add(s.id); for (const k of ['id', 'title', 'by', 'level', 'style', 'bpm', 'key', 'about', 'skills', 'gtr']) no(s[k] === undefined, 'missing ' + k); const b = s.sig?.[0] || 4; let len = 0;
+    try { const r = parseRiff(s.gtr, b); len = r.length; no(Math.abs(len / b - Math.round(len / b)) > 0.01, `${len} beats is not whole bars`); const by = {}; for (const n of r.notes) (by[n.t.toFixed(3)] ||= []).push(n); for (const g of Object.values(by)) { const f = g.filter(n => n.f).map(n => n.f); no(f.length && Math.max(...f) - Math.min(...f) > 4, 'stretch too wide'); no(new Set(g.map(n => n.s)).size !== g.length, 'two notes on one string'); } const m = /^([A-G][#b]?)(m?)$/.exec(s.key || ''); no(!m, 'key must be like C or Am'); } catch (e) { no(true, e.message); }
+    if (s.back) { no(!STYLES[s.back.style], 'unknown style ' + s.back.style); try { const t = parseProg(s.back.chords).reduce((a, c) => a + c.d, 0); no(Math.abs(t - len) > 0.01 && Math.abs(len / t - Math.round(len / t)) > 0.01, `chords last ${t} beats, tune lasts ${len}`); } catch (e) { no(true, e.message); } if (STYLES[s.back.style]) no(!!STYLES[s.back.style].three !== (b === 3), 'style and time signature do not match'); } }
+  return bad;
+}

@@ -1,0 +1,69 @@
+// Make: pick a key and a style, build chords, click a riff on the neck, shape the drums, save, export.
+import { useEffect, useMemo, useState } from 'react';
+import { Btn, Icon, Pick, Select, Slide, save, useSaved, toast, useKey } from '../ui/kit.jsx';
+import { StageView } from '../ui/stage.jsx';
+import { prep, usePlayer } from '../ui/deck.jsx';
+import { ROOTS } from '../ui/tools.jsx';
+import { stage, FC } from '../three/stage.js';
+import { player, Player } from '../core/player.js';
+import * as A from '../core/audio.js';
+import { STYLES, backing } from '../core/jam.js';
+import { finish, fingers } from '../core/score.js';
+import { diatonic, pretty, midiAt, scaleNotes, pc, chordNotes, parseChord, mod12, name } from '../core/theory.js';
+import { heavy } from '../import/open.js';
+
+const IDEAS = { major: [['Happy anthem', [0, 4, 5, 3]], ['Love song', [0, 5, 3, 4]], ['Road trip', [0, 3, 4, 3]], ['Dreamy', [3, 0, 4, 5]]], minor: [['Epic', [0, 5, 2, 6]], ['Dark ride', [0, 6, 5, 6]], ['Sad walk', [0, 3, 5, 4]], ['Spanish fall', [0, 6, 5, 4]]] };
+const BAR = 16, ROWS = ['hat', 'snare', 'kick'], RN = { hat: 'Hi-hat', snare: 'Snare', kick: 'Kick' };
+const gridOf = st => { const S = STYLES[st]; return { hat: (S.h || S.r || '').padEnd(16, '.').slice(0, 16), snare: S.s.padEnd(16, '.').slice(0, 16), kick: S.k.padEnd(16, '.').slice(0, 16) }; };
+const fresh = () => ({ id: 'j' + Date.now(), title: 'My first song', root: 'A', mode: 'minor', style: 'rock', bpm: 104, chords: [{ name: 'Am', d: 4 }, { name: 'F', d: 4 }, { name: 'C', d: 4 }, { name: 'G', d: 4 }], riff: [], drums: gridOf('rock'), tone: 'crunch' });
+export function jamToScore(j) {
+  const b = backing(j.style, j.chords, { drumGrid: j.drums }), notes = fingers(j.riff.map(n => ({ ...n, m: midiAt(n.s, n.f) })).sort((a, c) => a.t - c.t));
+  return finish({ title: j.title, bpm: j.bpm, ...b, sections: [], tempos: [], key: { root: j.root, type: j.mode }, tracks: [{ id: 'riff', name: 'Your riff', kind: 'guitar', inst: 'Guitar', notes, tuning: undefined }, ...b.tracks] });
+}
+/** A two-bar idea, repeated with a new ending, that leans on chord tones. */
+export function inventRiff(j) {
+  const type = j.mode === 'minor' ? 'minorPentatonic' : 'majorPentatonic', lo = mod12(pc(j.root) - 4) || 12, at = lo > 9 ? lo - 12 : lo, from = Math.max(0, at - (j.mode === 'major' ? 1 : 0)), pool = scaleNotes(j.root, type, from, from + 3, [1, 2, 3, 4]).map(n => ({ s: n.s, f: n.f, m: midiAt(n.s, n.f) })).sort((a, b) => a.m - b.m);
+  const R = [[0, 3, 4, 6, 8, 11, 12], [0, 2, 4, 7, 8, 10], [0, 4, 6, 8, 12, 14], [0, 3, 6, 8, 10, 14], [2, 4, 6, 8, 11, 14]], pick = a => a[Math.floor(Math.random() * a.length)], r1 = pick(R), r2 = pick(R), total = j.chords.reduce((a, c) => a + c.d, 0), bars = Math.ceil(total / 4), chordAt = t => { let x = 0; for (const c of j.chords) { if (t < x + c.d) return parseChord(c.name).pcs; x += c.d; } return []; };
+  let i = Math.floor(pool.length / 2); const motif = [r1, r2].map(r => r.map(q => [q, (i = Math.max(0, Math.min(pool.length - 1, i + pick([-2, -1, -1, 0, 1, 1, 2]))))])), out = [];
+  for (let b = 0; b < bars; b++) { const m = motif[b % 2], end = b === bars - 1; m.forEach(([q, k], z) => { const t = b * 4 + q / 4; if (t >= total) return; const strong = q % 8 === 0, cp = chordAt(t); let n = pool[k]; if (strong || (end && z === m.length - 1)) n = pool.slice().sort((a, c) => (cp.includes(mod12(a.m)) ? 0 : 9) + Math.abs(a.m - n.m) - (cp.includes(mod12(c.m)) ? 0 : 9) - Math.abs(c.m - n.m))[0]; const nx = m[z + 1]?.[0] ?? 16, d = Math.min((nx - q) / 4, 1); out.push({ t, d, s: n.s, f: n.f, ...(d >= 0.75 ? { vib: true } : {}) }); }); }
+  return out;
+}
+
+export function Make() {
+  const { jams } = useSaved(), [j, setJ] = useState(() => jams[0] || fresh()), p = usePlayer(), [cur, setCur] = useState(0), [len, setLen] = useState(0.5), [sel, setSel] = useState(null), [busy, setBusy] = useState(''), put = x => setJ(o => ({ ...o, ...x }));
+  const total = j.chords.reduce((a, c) => a + c.d, 0), bars = Math.max(1, Math.ceil(total / 4)), dia = useMemo(() => diatonic(j.root, j.mode), [j.root, j.mode]), score = useMemo(() => jamToScore(j), [j]), tr = score.tracks[0], type = j.mode === 'minor' ? 'minorPentatonic' : 'majorPentatonic';
+  useEffect(() => { const was = player.on; player.mute = {}; player.load(score, { keep: true }); player.setLoop(0, score.dur); player.countIn = false; stage.follow(tr.notes.length ? player : null, prep(tr)); if (was) player.play(); }, [score]);
+  useEffect(() => { A.setPreset(j.tone); stage.G?.setSwitch(A.tone.pickup); }, [j.tone]); useEffect(() => () => { player.pause(); player.countIn = true; stage.follow(null); stage.show([]); }, []);
+  // while stopped, show the safe notes for this key and let the neck write the riff
+  useEffect(() => { const show = () => { if (player.on && tr.notes.length) return; stage.follow(null); stage.show(scaleNotes(j.root, type, 0, 15).map(n => ({ s: n.s, f: n.f, color: n.root ? '#000000' : '#ffffff', label: pretty(name(midiAt(n.s, n.f), /b|F/.test(j.root))) }))); stage.setCam([0, 12, -0.45]); }; if (p.on && tr.notes.length) { stage.show([]); stage.follow(player, tr); stage.setCam([0, 12, -0.5]); } else show(); }, [p.on, j.root, j.mode, score]);
+  useEffect(() => { stage.onFret = e => { if (e.body || player.on || cur >= total) return; setJ(o => ({ ...o, riff: [...o.riff.filter(n => !(Math.abs(n.t - cur) < 0.01 && n.s === e.s)), { t: cur, d: len, s: e.s, f: e.f }] })); setCur(c => Math.min(total - 0.25, c + len)); }; return () => { stage.onFret = null; }; }, [cur, len, total]);
+  useKey(['Space', 'Backspace', 'Delete', 'ArrowLeft', 'ArrowRight'], k => { if (k === 'Space') player.toggle(); else if (k === 'ArrowLeft') setCur(c => Math.max(0, c - 0.25)); else if (k === 'ArrowRight') setCur(c => Math.min(total - 0.25, c + 0.25)); else if (sel !== null) { put({ chords: j.chords.filter((_, i) => i !== sel) }); setSel(null); } else { const at = j.riff.some(n => Math.abs(n.t - cur) < 0.01) ? cur : Math.max(-1, ...j.riff.filter(n => n.t < cur).map(n => n.t)); put({ riff: j.riff.filter(n => Math.abs(n.t - at) > 0.01) }); if (at >= 0) setCur(at); } }, [cur, sel, j, total]);
+  const addChord = c => { A.wake(); A.strum(chordNotes(c), { dur: 1.5 }); if (sel !== null) put({ chords: j.chords.map((x, i) => i === sel ? { ...x, name: c } : x) }); else if (total < 64) put({ chords: [...j.chords, { name: c, d: 4 }] }); };
+  const idea = ix => put({ chords: ix.map(i => ({ name: dia[i].chord.replace('dim', 'm7b5'), d: 4 })) });
+  const setKey = (root, mode) => { const was = dia.map(c => c.chord), now = diatonic(root, mode).map(c => c.chord); put({ root, mode, chords: j.chords.map(c => { const i = was.indexOf(c.name); return i < 0 ? c : { ...c, name: now[i].endsWith('dim') && !chordOk(now[i]) ? now[i].replace('dim', 'm') : now[i] }; }) }); };
+  const keep = () => { save(s => ({ jams: [{ ...j }, ...s.jams.filter(x => x.id !== j.id)].slice(0, 60) })); toast('Saved'); };
+  const file = (data, ext, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type })); a.download = (j.title.replace(/[^\w\- ]+/g, '').trim() || 'song') + ext; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+  const midi = () => { const m = new (heavy().Midi)(); m.header.setTempo(j.bpm); m.header.name = j.title; for (const t of score.tracks) { const k = m.addTrack(); k.name = t.name; const D = t.kind === 'drums'; if (D) k.channel = 9; else k.instrument.number = { guitar: 29, bass: 33, keys: 4, pad: 89 }[t.kind] ?? 0; for (const n of t.notes) k.addNote({ midi: D ? A.DRUMS[n.m] || 38 : n.m, time: n.ts, duration: Math.max(0.05, n.ds), velocity: n.v ?? 0.8 }); } file(heavy().midiBytes(m, j.root, j.mode), '.mid', 'audio/midi'); toast('MIDI file downloaded'); };
+  const wav = async () => { setBusy('Rendering'); player.pause(); await new Promise(r => setTimeout(r, 50)); try { const buf = await A.offline(score.dur * 2 + 2.5, () => { const q = new Player(); q.score = score; q.last = {}; q.schedule(0, score.dur + 0.001, { ctx: 0.05, sec: 0 }); q.schedule(0, score.dur + 0.001, { ctx: 0.05 + score.dur, sec: 0 }); }); file(A.toWav(buf), '.wav', 'audio/wav'); toast('WAV file downloaded'); } finally { setBusy(''); } };
+  const flip = (r, q) => put({ drums: { ...j.drums, [r]: [...j.drums[r]].map((c, i) => i === q ? (c === '.' ? 'x' : '.') : c).join('') } });
+  return <main className="reader make" style={{ '--ground': '#ffb5a0' }}><article className="page"><input className="titlein" value={j.title} maxLength={60} aria-label="Song name" onChange={e => put({ title: e.target.value })} />
+    <div className="row"><Select label="Key" value={j.root} onChange={r => setKey(r, j.mode)} options={ROOTS} /><Pick label="Mode" value={j.mode} onChange={m => setKey(j.root, m)} options={[['major', 'Major'], ['minor', 'Minor']]} /></div>
+    <h3>Band</h3><div className="chips">{Object.entries(STYLES).filter(([, s]) => !s.three).map(([k, s]) => <button key={k} type="button" className={'chip ' + (j.style === k ? 'on' : '')} onClick={() => put({ style: k, bpm: s.bpm, drums: gridOf(k) })}><b>{s.n}</b></button>)}</div><Slide label="Tempo" min={50} max={200} value={j.bpm} onChange={bpm => put({ bpm })} show={j.bpm + ' bpm'} />
+    <h3>{sel !== null ? `Swap chord ${sel + 1} for` : 'Chords that fit. Click to add'}</h3><div className="chips">{dia.map(c => <button key={c.chord} type="button" className="chip" onClick={() => addChord(c.chord)}><b>{pretty(c.chord)}</b>{c.roman}</button>)}</div>
+    <h3>Or start from a mood</h3><div className="chips">{IDEAS[j.mode].map(([n, ix]) => <button key={n} type="button" className="chip" onClick={() => idea(ix)}><b>{n}</b></button>)}</div>
+    <h3>Guitar sound</h3><Pick label="Guitar sound" value={j.tone} onChange={tone => put({ tone })} options={Object.entries(A.PRESETS).map(([k, v]) => [k, v.n])} />
+    <div className="row save"><Btn go onClick={keep}>Save song</Btn><Btn onClick={() => { setJ({ ...fresh(), title: 'New song' }); setCur(0); setSel(null); }}>New</Btn><Btn icon="down" disabled={!!busy} onClick={wav}>{busy || 'WAV'}</Btn><Btn icon="down" onClick={midi}>MIDI</Btn></div>
+    {jams.length > 0 && <><h3>Your songs</h3><ul className="jams">{jams.map(x => <li key={x.id}><button type="button" onClick={() => { player.pause(); setJ(x); setCur(0); setSel(null); }}><b>{x.title}</b><span>{pretty(x.root)} {x.mode}, {x.bpm} bpm</span></button><Btn small icon="x" aria-label={'Delete ' + x.title} onClick={() => confirm(`Delete "${x.title}"? This cannot be undone.`) && save(s => ({ jams: s.jams.filter(q => q.id !== x.id) }))} /></li>)}</ul></>}</article>
+    <section className="side"><StageView ground="#ffb5a0" free><div className="callout"><span>{p.on ? 'Playing your loop' : 'White and black dots are safe notes. Click them to write your riff.'}</span></div></StageView>
+      <div className="seq"><div className="chordlane">{j.chords.map((c, i) => <div key={i} className={'cell ' + (sel === i ? 'on' : '')} style={{ flex: c.d }}><button type="button" onClick={() => setSel(sel === i ? null : i)}>{pretty(c.name)}</button>{sel === i && <span><button type="button" aria-label="Shorter" onClick={() => c.d > 2 && put({ chords: j.chords.map((x, k) => k === i ? { ...x, d: x.d - 2 } : x) })}>−</button>{c.d} beats<button type="button" aria-label="Longer" onClick={() => c.d < 8 && put({ chords: j.chords.map((x, k) => k === i ? { ...x, d: x.d + 2 } : x) })}>+</button><button type="button" aria-label="Remove chord" onClick={() => { if (j.chords.length > 1) put({ chords: j.chords.filter((_, k) => k !== i) }); setSel(null); }}>×</button></span>}</div>)}</div>
+        <RiffGrid j={j} total={total} cur={cur} setCur={t => { setCur(t); setSel(null); }} put={put} />
+        <div className="drums">{ROWS.map(r => <div key={r}><span>{RN[r]}</span>{[...j.drums[r]].map((c, q) => <button key={q} type="button" aria-label={`${RN[r]} step ${q + 1}`} aria-pressed={c !== '.'} className={`${c === '.' ? '' : c === 'o' ? 'soft' : 'on'} ${q % 4 ? '' : 'b'}`} onClick={() => flip(r, q)} />)}</div>)}</div></div>
+      <div className="transport"><Btn go className="playbtn" icon={p.on ? 'pause' : 'play'} onClick={() => player.toggle()}>{p.on ? 'Stop' : 'Play'}</Btn><Btn onClick={() => { put({ riff: inventRiff(j) }); setCur(0); }}>Write me a riff</Btn><Btn onClick={() => { put({ riff: [] }); setCur(0); }}>Clear riff</Btn><Pick label="Note length" value={len} onChange={setLen} options={[[0.25, '1/16'], [0.5, '1/8'], [1, '1/4'], [2, '1/2']]} /></div></section></main>;
+}
+const chordOk = c => { try { chordNotes(c); return true; } catch { return false; } };
+function RiffGrid({ j, total, cur, setCur, put }) {
+  const steps = Math.round(total * 4), [at, setAt] = useState(-1); useEffect(() => { const t = setInterval(() => setAt(player.on ? Math.floor(player.beat() * 4 + 0.05) : -1), 40); return () => clearInterval(t); }, []);
+  const fin = useMemo(() => { const m = new Map(); fingers(j.riff.map(n => ({ ...n })).sort((a, b) => a.t - b.t)).forEach(n => m.set(n.s + '@' + n.t, n)); return m; }, [j.riff]);
+  return <div className="riffwrap"><div className="riff" style={{ gridTemplateColumns: `repeat(${steps}, minmax(${steps > 64 ? 17 : 10}px, 1fr))` }}>{[1, 2, 3, 4, 5, 6].flatMap(s => Array.from({ length: steps }, (_, q) => { const n = fin.get(s + '@' + q / 4); return <button key={s + '-' + q} type="button" tabIndex={-1} aria-label={`String ${s}, step ${q + 1}${n ? ', fret ' + n.f : ''}`} className={`${q % BAR === 0 ? 'bar' : q % 4 === 0 ? 'beat' : ''} ${Math.round(cur * 4) === q ? 'cur' : ''} ${at === q ? 'now' : ''}`} onClick={() => n ? put({ riff: j.riff.filter(x => !(x.s === s && Math.abs(x.t - q / 4) < 0.01)) }) : setCur(q / 4)}>{n && <i style={{ background: FC[n.g || 0] }}>{n.f}</i>}</button>; }))}</div></div>;
+}
+export { Icon };

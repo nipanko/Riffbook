@@ -1,0 +1,2 @@
+import { pathToFileURL } from 'node:url'; import { checkBook, checkSongs } from '../src/core/check.js';
+for (const f of process.argv.slice(2)) { const d = (await import(pathToFileURL(f).href)).default, bad = f.includes('song') ? checkSongs(d) : checkBook(d); console.log(bad.length ? bad.slice(0, 60).join('\n') + `\n${bad.length} problems in ${f}` : `OK ${f}`); if (bad.length) process.exitCode = 1; }
